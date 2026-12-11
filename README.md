@@ -1,109 +1,74 @@
-# New Nx Repository
+# Mastra Chat
 
-<a alt="Nx logo" href="https://nx.dev" target="_blank" rel="noreferrer"><img src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a>
-
-✨ Your new, shiny [Nx workspace](https://nx.dev) is ready ✨.
-
-[Learn more about this workspace setup and its capabilities](https://nx.dev/docs/technologies/typescript/introduction?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or run `npx nx graph` to visually explore what was created. Now, let's get you up to speed!
-
-🚀 If you haven't connected to Nx Cloud yet, [complete your setup here](https://cloud.nx.app/get-started). Get faster builds with remote caching, distributed task execution, and self-healing CI. [See how your workspace can benefit](#nx-cloud).
-
-## Generate a library
-
-```sh
-npx nx g @nx/js:lib packages/pkg1 --publishable --importPath=@my-org/pkg1
-```
-
-## Run tasks
-
-To build the library use:
-
-```sh
-npx nx run pkg1:build
-```
-
-To run any task with Nx use:
-
-```sh
-npx nx run <project-name>:<target>
-```
-
-These targets are either [inferred automatically](https://nx.dev/docs/concepts/inferred-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or defined in the `project.json` or `package.json` files.
-
-[More about running tasks in the docs &raquo;](https://nx.dev/docs/features/run-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Versioning and releasing
-
-To version and release the library use
+A chat assistant built with [Mastra](https://mastra.ai): one **supervisor agent** that hands work to **sub-agents** and **workflows**, with a NestJS API and a React UI in an Nx monorepo.
 
 ```
-npx nx release
+apps/
+  api/            NestJS: streams chat replies as NDJSON, lists and deletes threads
+  web/            React + Vite: chat UI, thread sidebar, live "delegating to…" chips
+packages/
+  agents/         Mastra: the supervisor, sub-agents, tools, workflows and memory
+  chat-types/     Shared API contract (ChatEvent, ChatRequest, ...)
 ```
 
-Pass `--dry-run` to see what would happen without actually releasing the library.
+## Getting started
 
-[Learn more about Nx release &raquo;](https://nx.dev/docs/features/manage-releases?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Keep TypeScript project references up to date
-
-Nx automatically updates TypeScript [project references](https://www.typescriptlang.org/docs/handbook/project-references.html) in `tsconfig.json` files to ensure they remain accurate based on your project dependencies (`import` or `require` statements). This sync is automatically done when running tasks such as `build` or `typecheck`, which require updated references to function correctly.
-
-To manually trigger the process to sync the project graph dependencies information to the TypeScript project references, run the following command:
-
-```sh
-npx nx sync
+```bash
+pnpm install
+cp .env.example .env        # then set ANTHROPIC_API_KEY
+pnpm dev                    # api on :3000, web on :4200 (Vite forwards /api to the API)
 ```
 
-You can enforce that the TypeScript project references are always in the correct state when running in CI by adding a step to your CI job configuration that runs the following command:
+Open http://localhost:4200.
 
-```sh
-npx nx sync:check
+## How the agents work
+
+```
+                    ┌──────────────────────┐
+  user ── chat ───▶ │  supervisorAgent     │  memory: LibSQL (threads, titles)
+                    └──────────┬───────────┘
+          agent-researchAgent  │  agent-supportAgent   agent-codeAgent   workflow-summarizeWorkflow
+                ▼              ▼                 ▼                         ▼
+        researchAgent     supportAgent       codeAgent          extract-key-points → write-summary
+        (searchKB tool)   (order status,     (no tools)
+                           create ticket)
 ```
 
-[Learn more about nx sync](https://nx.dev/reference/nx-commands#sync)
+- [packages/agents/src/lib/supervisor.agent.ts](packages/agents/src/lib/supervisor.agent.ts): the agent the chat talks to. Mastra exposes each entry in `agents` to the model as an `agent-<key>` tool and each entry in `workflows` as a `workflow-<key>` tool. The supervisor picks one using its routing instructions and each sub-agent's `description`.
+- [packages/agents/src/lib/subagents/](packages/agents/src/lib/subagents/): one file per specialist agent.
+- [packages/agents/src/lib/workflows/](packages/agents/src/lib/workflows/): fixed, step-by-step pipelines.
+- [packages/agents/src/lib/tools/](packages/agents/src/lib/tools/): the knowledge base, orders and tickets are **in-memory stubs**. Swap them for real services.
 
-## Nx Cloud
+The API turns Mastra's `fullStream` into a few simple events (`text`, `delegation` start/done, `error`, `done`). The UI uses the `delegation` events to show which specialist is working.
 
-Nx Cloud ensures a [fast and scalable CI](https://nx.dev/nx-cloud?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) pipeline. It includes features such as:
+### Adding a new workflow or sub-agent
 
-- [Remote caching](https://nx.dev/docs/features/ci-features/remote-cache?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task distribution across multiple machines](https://nx.dev/docs/features/ci-features/distribute-task-execution?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Automated e2e test splitting](https://nx.dev/docs/features/ci-features/split-e2e-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task flakiness detection and rerunning](https://nx.dev/docs/features/ci-features/flaky-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+1. Create `packages/agents/src/lib/subagents/<name>.agent.ts` with a clear `description`. The supervisor reads it to decide when to delegate.
+2. Export it from `subagents/index.ts`.
+3. Add it to the supervisor's `agents` (or `workflows`), and add a line to the supervisor's routing instructions.
+4. Register it on the `Mastra` instance in `mastra.ts`.
+5. Optional: add a friendly label in `apps/web/src/app/components/message-view.tsx`.
 
-### Set up CI (non-Github Actions CI)
+## Configuration
 
-**Note:** This is only required if your CI provider is not GitHub Actions.
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | none | Required |
+| `SUPERVISOR_MODEL` | `anthropic/claude-opus-5-5` | Any Mastra model-router string |
+| `SUBAGENT_MODEL` | `anthropic/claude-opus-5-5` | e.g. `anthropic/claude-haiku-5-5` to reduce cost |
+| `MASTRA_DB_URL` | `file:./mastra.db` | LibSQL URL for chat memory |
+| `PORT` / `WEB_ORIGIN` | `3000` / `http://localhost:4200` | API port / CORS origin |
 
-Use the following command to configure a CI workflow for your workspace:
+## Commands
 
-```sh
-npx nx g ci-workflow
+```bash
+pnpm dev           # serve api + web
+pnpm build         # build everything
+pnpm typecheck     # typecheck everything
+pnpm nx graph      # view the project graph
 ```
 
-[Learn more about Nx on CI](https://nx.dev/docs/features/ci-features?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+## Notes
 
-## Install Nx Console
-
-Nx Console is an editor extension that enriches your developer experience. It lets you run tasks, generate code, and improves code autocompletion in your IDE. It is available for VSCode and IntelliJ.
-
-[Install Nx Console &raquo;](https://nx.dev/docs/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## 🔗 Learn More
-
-- [Nx Documentation](https://nx.dev/docs)
-- [Crafting Your Workspace Tutorial](https://nx.dev/docs/getting-started/tutorials/crafting-your-workspace)
-- [Module Boundaries](https://nx.dev/docs/features/enforce-module-boundaries)
-- [Releasing Packages](https://nx.dev/docs/features/manage-releases)
-- [Nx Plugins](https://nx.dev/docs/concepts/nx-plugins)
-- [Nx Cloud](https://nx.dev/nx-cloud)
-
-## 💬 Community
-
-Join the Nx community:
-
-- [Discord](https://go.nx.dev/community)
-- [X (Twitter)](https://twitter.com/nxdevtools)
-- [LinkedIn](https://www.linkedin.com/company/nrwl)
-- [YouTube](https://www.youtube.com/@nxdevtools)
-- [Blog](https://nx.dev/blog)
+- `apps/api/webpack.config.js` keeps npm packages external and bundles only workspace sources (`@org/*`). Packages that `@org/agents` imports at runtime (`@mastra/*`, `zod`) are also listed in `apps/api/package.json` so Node can resolve them.
+- The user id is hard-coded to `demo-user` (`resourceId`). Replace it with the authenticated user before you deploy.

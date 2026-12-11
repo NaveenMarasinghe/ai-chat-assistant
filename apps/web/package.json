@@ -1,0 +1,12 @@
+{
+  "name": "@org/web",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "web"
+  },
+  "dependencies": {
+    "@org/chat-types": "workspace:^",
+    "react-markdown": "^10.1.0"
+  }
+}
